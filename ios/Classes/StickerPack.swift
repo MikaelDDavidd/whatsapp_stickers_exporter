@@ -20,6 +20,11 @@ enum StickerPackError: Error {
 	case stickersNumOutsideAllowableRange
 	case stringTooLong
 	case tooManyEmojis
+	case unsupportedSoundFormat(String)
+	case soundTooBig(Int64)
+	case soundTooLong(Double)
+	case invalidSound
+	case soundHasEditList
 }
 
 /**
@@ -144,12 +149,12 @@ class StickerPack {
 	 - .stickersNumOutsideAllowableRange if current number of stickers is not withing limits
 	 - All exceptions from Sticker(contentsOfFile:emojis:)
 	 */
-	func addSticker(contentsOfFile filename: String, emojis: [String]?) throws {
+	func addSticker(contentsOfFile filename: String, emojis: [String]?, soundFileName: String? = nil) throws {
 		guard stickers.count <= Limits.MaxStickersPerPack else {
 			throw StickerPackError.stickersNumOutsideAllowableRange
 		}
 		
-		let sticker: Sticker = try Sticker(contentsOfFile: filename, emojis: emojis)
+		let sticker: Sticker = try Sticker(contentsOfFile: filename, emojis: emojis, soundFileName: soundFileName)
 		
 		stickers.append(sticker)
 	}
@@ -205,6 +210,11 @@ class StickerPack {
 				}
 				
 				stickerDict["emojis"] = sticker.emojis
+				
+				// Optional. The sound's bytes, base64-encoded. Omitted for a sticker without a sound.
+				if let soundData = sticker.soundData {
+					stickerDict["sound_data"] = soundData.data.base64EncodedString()
+				}
 				
 				stickersArray.append(stickerDict)
 			}

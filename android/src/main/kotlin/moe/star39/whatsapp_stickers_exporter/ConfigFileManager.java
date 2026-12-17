@@ -56,13 +56,18 @@ public class ConfigFileManager {
         String licenseAgreementWebsite = call.argument("licenseAgreementWebsite");
         boolean animatedStickerPack = call.argument("animatedStickerPack");
         List<List<String>> stickers = call.argument("stickers");
+        // Optional, parallel to `stickers`: a sound file path per sticker, null for none.
+        List<String> stickerSounds = call.argument("stickerSounds");
 
         StickerPack newStickerPack = new StickerPack(identifier, name, publisher, trayImageFileName, "", publisherWebsite, privacyPolicyWebsite, licenseAgreementWebsite, "1", false, animatedStickerPack);
         List<Sticker> newStickers = new ArrayList<Sticker>();
         assert stickers != null;
 
-        for (List<String> sticker: stickers ) {
-            Sticker s = new Sticker(getFileName(sticker.get(0)), sticker.subList(1,sticker.size()));
+        for (int i = 0; i < stickers.size(); i++) {
+            List<String> sticker = stickers.get(i);
+            String soundPath = (stickerSounds != null && i < stickerSounds.size()) ? stickerSounds.get(i) : null;
+            String soundFileName = (soundPath == null || soundPath.isEmpty()) ? null : getFileName(soundPath);
+            Sticker s = new Sticker(getFileName(sticker.get(0)), sticker.subList(1,sticker.size()), soundFileName);
             newStickers.add(s);
         }
         
@@ -156,6 +161,9 @@ public class ConfigFileManager {
                     _emojies.put(emoji);
                 }
                 stickerObj.put("emojis", _emojies);
+                if (_sticker.hasSound()) {
+                    stickerObj.put("sound_file", getFileName(_sticker.soundFileName));
+                }
                 stickerList.put(stickerObj);
             }
             obj.put("stickers", stickerList);

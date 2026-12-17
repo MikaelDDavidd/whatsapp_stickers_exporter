@@ -123,6 +123,38 @@ try {
 }
 ```
 
+## Sticker sounds
+
+Since December 10th, 2026 WhatsApp lets third-party sticker apps attach a sound to each sticker
+([official docs](https://github.com/WhatsApp/stickers/wiki/Sticker-Sounds)). Pass `stickerSounds`, a list parallel to
+`stickers`, with the sound path of each sticker or `null` for none:
+
+```dart
+await WhatsappStickersExporter().addStickerPack(
+  identifier, name, publisher, trayImage, null, null, null, false,
+  [
+    ['file://$dir/s1.webp', '😀'],
+    ['file://$dir/s2.webp', '😂'],
+    ['file://$dir/s3.webp', '😎'],
+  ],
+  stickerSounds: ['file://$dir/s1.opus', null, 'file://$dir/s3.m4a'],
+);
+```
+
+* Formats: Ogg Opus (`.opus`, recommended) or AAC in MP4 (`.m4a`). Mono, up to 10 s and 256 KB.
+* WhatsApp rejects the whole pack if one sound is invalid, so the plugin checks size, duration, container and (for
+  `.m4a`) the edit list before sending, and throws `WhatsappStickersInvalidSoundException`.
+* Needs WhatsApp Android 2.26.48.10+ or iOS 2.26.48.23+. Older versions add the pack without sound.
+* Encode with ffmpeg:
+
+```bash
+ffmpeg -i in.wav -ac 1 -af "loudnorm,aresample=48000:async=1:first_pts=0" -c:a libopus -b:a 32k -map_metadata -1 s1.opus
+ffmpeg -i in.wav -ac 1 -af loudnorm -c:a aac -b:a 64k -use_editlist 0 -map_metadata -1 s1.m4a
+```
+
+Android serves each sound to WhatsApp under a short alias (`sound_<index>.opus`) because WhatsApp limits sound file
+names to 128 characters and the plugin stores files as encoded paths. Packs without sounds work exactly as before.
+
 ## Notes
 
 * Please refer to https://github.com/WhatsApp/stickers/tree/main/Android#sticker-art-and-app-requirements for sticker restrictions, such as image size and amount limits.

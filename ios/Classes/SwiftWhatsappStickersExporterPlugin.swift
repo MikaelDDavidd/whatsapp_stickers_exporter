@@ -53,6 +53,8 @@ public class SwiftWhatsappStickersExporterPlugin: NSObject, FlutterPlugin {
 			return
 		}
 		
+		// Optional, parallel to `stickers`: a sound path per sticker (NSNull for none).
+		let stickerSounds = arguments["stickerSounds"] as? [Any] ?? []
 		let publisherWebsite = arguments["publisherWebsite"] as? String
 		let privacyPolicyWebsite = arguments["privacyPolicyWebsite"] as? String
 		let licenseAgreementWebsite = arguments["licenseAgreementWebsite"] as? String
@@ -89,13 +91,15 @@ public class SwiftWhatsappStickersExporterPlugin: NSObject, FlutterPlugin {
 			return
 		}
 		
-		for sticker in stickers {
+		for (index, sticker) in stickers.enumerated() {
 			let filename = sticker[0]
 
 			let emojis = Array(sticker[1...])
+			let soundPath = index < stickerSounds.count ? stickerSounds[index] as? String : nil
 						
 			do {
-				try stickerPack!.addSticker(contentsOfFile: locateFile(atPath: filename), emojis: emojis)
+				let soundFile: String? = (soundPath == nil || soundPath!.isEmpty) ? nil : try locateFile(atPath: soundPath!)
+				try stickerPack!.addSticker(contentsOfFile: locateFile(atPath: filename), emojis: emojis, soundFileName: soundFile)
 			} catch StickerPackError.stickersNumOutsideAllowableRange {
 				result(FlutterError(code: "OUTSIDE_ALLOWABLE_RANGE", message: "Sticker count outside the allowable limit (\(Limits.MaxStickersPerPack) stickers per pack).", details: nil))
 				return
@@ -111,6 +115,21 @@ public class SwiftWhatsappStickersExporterPlugin: NSObject, FlutterPlugin {
 				return
 			} catch StickerPackError.tooManyEmojis {
 				result(FlutterError(code: "TOO_MANY_EMOJIS", message: "\(filename) has too many emojis. \(Limits.MaxEmojisCount) is the maximum number.", details: nil))
+				return
+			} catch StickerPackError.unsupportedSoundFormat(let soundFormat) {
+				result(FlutterError(code: "INVALID_SOUND", message: "\(soundPath ?? filename): \(soundFormat) is not a supported sound format (use .opus or .m4a).", details: nil))
+				return
+			} catch StickerPackError.soundTooBig(let soundSize) {
+				result(FlutterError(code: "INVALID_SOUND", message: "\(soundPath ?? filename): \(soundSize / 1024) KB is bigger than the max sound size (\(Limits.MaxSoundFileSize / 1024) KB).", details: nil))
+				return
+			} catch StickerPackError.soundTooLong(let durationMS) {
+				result(FlutterError(code: "INVALID_SOUND", message: "\(soundPath ?? filename): \(Int(durationMS)) ms is longer than the max sound duration (\(Limits.MaxSoundDurationMS) ms).", details: nil))
+				return
+			} catch StickerPackError.soundHasEditList {
+				result(FlutterError(code: "INVALID_SOUND", message: "\(soundPath ?? filename): m4a sound must not have an edit list (ffmpeg: -use_editlist 0).", details: nil))
+				return
+			} catch StickerPackError.invalidSound {
+				result(FlutterError(code: "INVALID_SOUND", message: "\(soundPath ?? filename): the sound is empty, corrupt or does not match its extension.", details: nil))
 				return
 			} catch {
 				result(FlutterError(code: "GENERAL_ERROR", message: error.localizedDescription, details: nil))

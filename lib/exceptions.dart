@@ -63,6 +63,14 @@ class WhatsappStickersEmptyStringException extends WhatsappStickersException {
   WhatsappStickersEmptyStringException(this.cause) : super('');
 }
 
+class WhatsappStickersInvalidSoundException extends WhatsappStickersException {
+  static const String CODE = 'INVALID_SOUND';
+
+  final String? cause;
+
+  WhatsappStickersInvalidSoundException(this.cause) : super('');
+}
+
 class WhatsappStickersStringTooLongException extends WhatsappStickersException {
   static const String CODE = 'STRING_TOO_LONG';
 

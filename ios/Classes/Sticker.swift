@@ -69,9 +69,10 @@ class Sticker {
 
     let imageData: ImageData
     let emojis: [String]?
+    let soundData: SoundData?
 
     var bytesSize: Int64 {
-        return imageData.bytesSize
+        return imageData.bytesSize + (soundData?.bytesSize ?? 0)
     }
 
     /**
@@ -88,9 +89,23 @@ class Sticker {
      - .animatedImagesNotSupported if the image is animated
      - .tooManyEmojis if there are too many emojis assigned to the sticker
      */
-    init(contentsOfFile filename: String, emojis: [String]?) throws {
+    init(contentsOfFile filename: String, emojis: [String]?, soundFileName: String? = nil) throws {
         self.imageData = try ImageData.imageDataIfCompliant(contentsOfFile: filename, isTray: false)
         self.emojis = try StickerEmojis.canonicalizedEmojis(rawEmojis: emojis)
+        if let soundFileName = soundFileName, !soundFileName.isEmpty {
+            // soundFileName is an absolute path here (the plugin resolves assets:// and file:// before this).
+            guard FileManager.default.fileExists(atPath: soundFileName) else {
+                throw StickerPackError.fileNotFound
+            }
+            let data = try Data(contentsOf: URL(fileURLWithPath: soundFileName))
+            let ext = SoundDataExtension(rawValue: (soundFileName as NSString).pathExtension.lowercased())
+            guard let type = ext else {
+                throw StickerPackError.unsupportedSoundFormat((soundFileName as NSString).pathExtension)
+            }
+            self.soundData = try SoundData.soundDataIfCompliant(rawData: data, extensionType: type)
+        } else {
+            self.soundData = nil
+        }
     }
 
     /**
@@ -109,6 +124,7 @@ class Sticker {
     init(imageData: Data, type: ImageDataExtension, emojis: [String]?) throws {
         self.imageData = try ImageData.imageDataIfCompliant(rawData:imageData, extensionType: type, isTray: false)
         self.emojis = try StickerEmojis.canonicalizedEmojis(rawEmojis: emojis)
+        self.soundData = nil
     }
 
     func copyToPasteboardAsImage() {

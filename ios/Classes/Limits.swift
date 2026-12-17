@@ -21,4 +21,8 @@ struct Limits {
     static let MaxCharLimit128: Int = 128
 
     static let MaxEmojisCount: Int = 3
+
+    static let MaxSoundFileSize: Int = 256 * 1024
+    static let RecommendedMaxSoundFileSize: Int = 100 * 1024
+    static let MaxSoundDurationMS: Int = 10000
 }

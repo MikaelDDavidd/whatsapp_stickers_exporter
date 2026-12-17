@@ -13,6 +13,7 @@ public class InvalidPackException extends Exception {
     public static String STRING_TOO_LONG = "STRING_TOO_LONG";
     public static String INVALID_URL = "INVALID_URL";
     public static String INVALID_EMAIL = "INVALID_EMAIL";
+    public static String INVALID_SOUND = "INVALID_SOUND";
     public static String OTHER = "OTHER";
     public static String FAILED = "FAILED";
 

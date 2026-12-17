@@ -15,6 +15,14 @@ class WhatsappStickersExporter {
   }
 
   /// Add a sticker pack to whatsapp.
+  ///
+  /// Each item of [stickers] is `[imagePath, emoji1, emoji2, ...]`.
+  ///
+  /// [stickerSounds] is optional and parallel to [stickers]: item `i` is the
+  /// path of the sound of sticker `i` (`file://...` or `assets://...`), or
+  /// `null` for a sticker without sound. Sounds must be Ogg Opus (`.opus`) or
+  /// AAC in MP4 (`.m4a`), mono, up to 10 s and 256 KB. WhatsApp rejects the
+  /// whole pack if any sound is invalid, so it is checked before sending.
   Future<dynamic> addStickerPack(
     identifier,
     String name,
@@ -24,8 +32,9 @@ class WhatsappStickersExporter {
     String? privacyPolicyWebsite,
     String? licenseAgreementWebsite,
     bool? animatedStickerPack,
-    List<List<String>> stickers,
-  ) async {
+    List<List<String>> stickers, {
+    List<String?>? stickerSounds,
+  }) async {
     try {
       final payload = <String, dynamic>{};
       payload['identifier'] = identifier;
@@ -37,6 +46,7 @@ class WhatsappStickersExporter {
       payload['licenseAgreementWebsite'] = licenseAgreementWebsite;
       payload['animatedStickerPack'] = animatedStickerPack;
       payload['stickers'] = stickers;
+      payload['stickerSounds'] = stickerSounds;
       return await _channel.invokeMethod('addStickerPack', payload);
     } on PlatformException catch (e) {
       switch (e.code) {
@@ -52,6 +62,8 @@ class WhatsappStickersExporter {
           throw WhatsappStickersIncorrectImageSizeException(e.message);
         case WhatsappStickersTooManyEmojisException.CODE:
           throw WhatsappStickersTooManyEmojisException(e.message);
+        case WhatsappStickersInvalidSoundException.CODE:
+          throw WhatsappStickersInvalidSoundException(e.message);
         case WhatsappStickersEmptyStringException.CODE:
           throw WhatsappStickersEmptyStringException(e.message);
         case WhatsappStickersStringTooLongException.CODE:

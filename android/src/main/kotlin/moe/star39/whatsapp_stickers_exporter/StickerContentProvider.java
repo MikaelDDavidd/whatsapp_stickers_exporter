@@ -53,6 +53,11 @@ public class StickerContentProvider extends ContentProvider {
 
     public static final String STICKER_FILE_NAME_IN_QUERY = "sticker_file_name";
     public static final String STICKER_FILE_EMOJI_IN_QUERY = "sticker_emoji";
+    /**
+     * Optional. File name of the sticker's sound (.opus or .m4a), served through the same stickers_asset route
+     * as the sticker image. Null or empty means no sound. Older WhatsApp versions ignore this column.
+     */
+    public static final String STICKER_SOUND_FILE_NAME_IN_QUERY = "sticker_sound_file_name";
 
     /**
      * Do not change the values in the UriMatcher because otherwise, WhatsApp will not be able to fetch the stickers from the ContentProvider.
@@ -147,6 +152,10 @@ public class StickerContentProvider extends ContentProvider {
             case STICKERS_CODE:
                 return "vnd.android.cursor.dir/vnd." + WhatsappStickersExporterPlugin.getContentProviderAuthority(context) + "." + STICKERS;
             case STICKERS_ASSET_CODE:
+                final String lastSegment = uri.getLastPathSegment();
+                if (lastSegment != null && (lastSegment.endsWith(".opus") || lastSegment.endsWith(".m4a"))) {
+                    return soundMimeType(lastSegment);
+                }
                 return "image/webp";
             case STICKER_PACK_TRAY_ICON_CODE:
                 return "image/png";
@@ -226,11 +235,14 @@ public class StickerContentProvider extends ContentProvider {
     @NonNull
     private Cursor getStickersForAStickerPack(@NonNull Uri uri) {
         final String identifier = uri.getLastPathSegment();
-        MatrixCursor cursor = new MatrixCursor(new String[]{STICKER_FILE_NAME_IN_QUERY, STICKER_FILE_EMOJI_IN_QUERY});
+        MatrixCursor cursor = new MatrixCursor(new String[]{STICKER_FILE_NAME_IN_QUERY, STICKER_FILE_EMOJI_IN_QUERY, STICKER_SOUND_FILE_NAME_IN_QUERY});
         for (StickerPack stickerPack : getStickerPackList()) {
             if (identifier.equals(stickerPack.identifier)) {
-                for (Sticker sticker : stickerPack.getStickers()) {
-                    cursor.addRow(new Object[]{sticker.imageFileName, TextUtils.join(",", sticker.emojis)});
+                final List<Sticker> stickers = stickerPack.getStickers();
+                for (int i = 0; i < stickers.size(); i++) {
+                    final Sticker sticker = stickers.get(i);
+                    final String soundAlias = sticker.hasSound() ? soundAlias(i, sticker.soundFileName) : null;
+                    cursor.addRow(new Object[]{sticker.imageFileName, TextUtils.join(",", sticker.emojis), soundAlias});
                 }
             }
         }
@@ -258,15 +270,36 @@ public class StickerContentProvider extends ContentProvider {
                 if (fileName.equals(stickerPack.trayImageFile)) {
                     return fetchFile(uri, am, fileName, identifier);
                 } else {
-                    for (Sticker sticker : stickerPack.getStickers()) {
+                    final List<Sticker> stickers = stickerPack.getStickers();
+                    for (int i = 0; i < stickers.size(); i++) {
+                        final Sticker sticker = stickers.get(i);
                         if (fileName.equals(sticker.imageFileName)) {
                             return fetchFile(uri, am, fileName, identifier);
+                        }
+                        // WhatsApp asks for the sound by its alias; the file behind it is the encoded path.
+                        if (sticker.hasSound() && fileName.equals(soundAlias(i, sticker.soundFileName))) {
+                            return fetchFile(uri, am, sticker.soundFileName, identifier);
                         }
                     }
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * The name WhatsApp sees for a sticker's sound: "sound_<index>.opus" or "sound_<index>.m4a". The real file is
+     * stored as an encoded path that can pass the 128 characters WhatsApp allows, so the sound is exposed under a
+     * short name that is unique inside the pack.
+     */
+    @NonNull
+    static String soundAlias(final int stickerIndex, @NonNull final String soundFileName) {
+        return "sound_" + stickerIndex + (soundFileName.toLowerCase().endsWith(".m4a") ? ".m4a" : ".opus");
+    }
+
+    @NonNull
+    static String soundMimeType(@Nullable final String soundFileName) {
+        return (soundFileName != null && soundFileName.endsWith(".m4a")) ? "audio/mp4" : "audio/ogg";
     }
 
     private AssetFileDescriptor fetchFile(@NonNull final Uri uri, @NonNull final AssetManager am,

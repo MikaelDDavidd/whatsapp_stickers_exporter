@@ -150,11 +150,14 @@ class ContentFileParser {
         while (reader.hasNext()) {
             reader.beginObject();
             String imageFile = null;
+            String soundFile = null;
             List<String> emojis = new ArrayList<>(LIMIT_EMOJI_COUNT);
             while (reader.hasNext()) {
                 final String key = reader.nextName();
                 if ("image_file".equals(key)) {
                     imageFile = reader.nextString();
+                } else if ("sound_file".equals(key)) {
+                    soundFile = reader.nextString();
                 } else if ("emojis".equals(key)) {
                     reader.beginArray();
                     while (reader.hasNext()) {
@@ -173,7 +176,7 @@ class ContentFileParser {
             if (!imageFile.endsWith(".webp")) {
                 throw new IllegalStateException("image file for stickers should be webp files, image file is: " + imageFile);
             }
-            stickerList.add(new Sticker(imageFile, emojis));
+            stickerList.add(new Sticker(imageFile, emojis, soundFile));
         }
         reader.endArray();
         return stickerList;

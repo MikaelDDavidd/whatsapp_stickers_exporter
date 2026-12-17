@@ -4,11 +4,14 @@ package moe.star39.whatsapp_stickers_exporter;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
+import android.util.Log;
 import android.text.TextUtils;
 import android.util.Patterns;
 import android.webkit.URLUtil;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -29,6 +32,11 @@ class StickerPackValidator {
     private static final int TRAY_IMAGE_FILE_SIZE_MAX_KB = 50;
     private static final int TRAY_IMAGE_DIMENSION_MIN = 24;
     private static final int TRAY_IMAGE_DIMENSION_MAX = 512;
+    private static final long SOUND_FILE_SIZE_MAX_BYTES = 256 * 1024;
+    private static final long SOUND_DURATION_MAX_MS = 10 * 1000;
+    private static final long OPUS_SAMPLE_RATE = 48000;
+    private static final String SOUND_OPUS_EXTENSION = ".opus";
+    private static final String SOUND_M4A_EXTENSION = ".m4a";
     private static final String PLAY_STORE_DOMAIN = "play.google.com";
     private static final String APPLE_STORE_DOMAIN = "itunes.apple.com";
 
@@ -104,12 +112,12 @@ class StickerPackValidator {
         if (stickers.size() < STICKER_SIZE_MIN || stickers.size() > STICKER_SIZE_MAX) {
             throw new InvalidPackException(InvalidPackException.OUTSIDE_ALLOWABLE_RANGE,"sticker pack sticker count should be between 3 to 30 inclusive, it currently has " + stickers.size() + ", sticker pack identifier:" + stickerPack.identifier);
         }
-        for (final Sticker sticker : stickers) {
-            validateSticker(context, stickerPack.identifier, sticker);
+        for (int i = 0; i < stickers.size(); i++) {
+            validateSticker(context, stickerPack.identifier, stickers.get(i), i);
         }
     }
 
-    private static void validateSticker(@NonNull Context context, @NonNull final String identifier, @NonNull final Sticker sticker) throws InvalidPackException {
+    private static void validateSticker(@NonNull Context context, @NonNull final String identifier, @NonNull final Sticker sticker, final int stickerIndex) throws InvalidPackException {
         if (sticker.emojis.size() > EMOJI_MAX_LIMIT) {
             throw new InvalidPackException(InvalidPackException.TOO_MANY_EMOJIS,"emoji count exceed limit, sticker pack identifier:" + identifier + ", filename:" + sticker.imageFileName);
         }
@@ -120,6 +128,175 @@ class StickerPackValidator {
             throw new InvalidPackException(InvalidPackException.EMPTY_STRING,"no file path for sticker, sticker pack identifier:" + identifier);
         }
         validateStickerFile(context, identifier, sticker.imageFileName);
+        if (sticker.hasSound()) {
+            validateStickerSound(context, identifier, sticker.soundFileName, StickerContentProvider.soundAlias(stickerIndex, sticker.soundFileName));
+        }
+    }
+
+    /**
+     * Checks a sticker's optional sound the way WhatsApp does when it imports the pack. If any sound in a pack fails
+     * these checks WhatsApp rejects the whole pack, so it is better to fail here with a clear message.
+     * Ported from the official WhatsApp sticker sample app (December 2026).
+     */
+    private static void validateStickerSound(@NonNull Context context, @NonNull final String identifier, @NonNull final String soundFileName, @NonNull final String soundAlias) throws InvalidPackException {
+        final String lowerName = soundFileName.toLowerCase();
+        final boolean isOpus = lowerName.endsWith(SOUND_OPUS_EXTENSION);
+        final boolean isM4a = lowerName.endsWith(SOUND_M4A_EXTENSION);
+        final String readableName = soundFileName.replace("_SSP_", File.separator).replace("._.", File.separator);
+        if (!isOpus && !isM4a) {
+            throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "sticker sound should be a .opus (Ogg Opus) or .m4a (AAC) file, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+        final byte[] soundBytes;
+        try {
+            soundBytes = StickerPackLoader.fetchStickerAsset(identifier, soundFileName, context);
+        } catch (IOException | RuntimeException e) {
+            throw new InvalidPackException(InvalidPackException.FILE_NOT_FOUND, "cannot open sticker sound file, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+        if (soundBytes.length == 0) {
+            throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "sticker sound file is empty, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+        if (soundBytes.length > SOUND_FILE_SIZE_MAX_BYTES) {
+            throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "sticker sound should be at most " + SOUND_FILE_SIZE_MAX_BYTES + " bytes, current file is " + soundBytes.length + " bytes, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+        final long durationMs;
+        if (isOpus) {
+            if (!isOggOpus(soundBytes)) {
+                throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "a .opus sticker sound should be Opus audio in an Ogg container, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+            }
+            durationMs = oggOpusDurationMs(soundBytes);
+        } else {
+            if (!isMp4(soundBytes)) {
+                throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "a .m4a sticker sound should be AAC audio in an MP4 container, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+            }
+            if (mp4HasEditList(soundBytes)) {
+                throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "a .m4a sticker sound must not contain an edit list (with ffmpeg, add -use_editlist 0), sticker pack identifier:" + identifier + ", sound file:" + readableName);
+            }
+            durationMs = mediaDurationMs(context, identifier, soundAlias);
+        }
+        if (durationMs <= 0) {
+            throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "cannot read the duration of the sticker sound, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+        if (durationMs > SOUND_DURATION_MAX_MS) {
+            throw new InvalidPackException(InvalidPackException.INVALID_SOUND, "sticker sound max duration is " + SOUND_DURATION_MAX_MS + " ms, current duration is " + durationMs + " ms, sticker pack identifier:" + identifier + ", sound file:" + readableName);
+        }
+    }
+
+    private static boolean isOggOpus(@NonNull final byte[] bytes) {
+        // An Ogg Opus file starts with an Ogg page ("OggS") whose packet is the Opus identification header ("OpusHead").
+        return bytes.length >= 47 && startsWith(bytes, 0, "OggS") && startsWith(bytes, 28, "OpusHead");
+    }
+
+    private static boolean isMp4(@NonNull final byte[] bytes) {
+        // An MP4 (M4A) file starts with an "ftyp" box.
+        return bytes.length >= 12 && startsWith(bytes, 4, "ftyp");
+    }
+
+    /**
+     * Whether any track of the MP4 file has an edit list box (moov/trak/edts). WhatsApp can't measure the duration
+     * of an M4A with an edit list, so it rejects the pack.
+     */
+    private static boolean mp4HasEditList(@NonNull final byte[] bytes) {
+        final int[] moov = findBox(bytes, 0, bytes.length, "moov");
+        if (moov == null) {
+            return false;
+        }
+        int offset = moov[0];
+        while (offset < moov[1]) {
+            final int[] trak = findBox(bytes, offset, moov[1], "trak");
+            if (trak == null) {
+                return false;
+            }
+            if (findBox(bytes, trak[0], trak[1], "edts") != null) {
+                return true;
+            }
+            offset = trak[1];
+        }
+        return false;
+    }
+
+    /**
+     * Finds the first box of the given type among the boxes in bytes[start, end). Returns the start and end of its
+     * payload, or null if there is none or a box doesn't fit.
+     */
+    @Nullable
+    private static int[] findBox(@NonNull final byte[] bytes, final int start, final int end, @NonNull final String type) {
+        int offset = start;
+        while (offset + 8 <= end) {
+            long size = readUInt32(bytes, offset);
+            int headerSize = 8;
+            if (size == 1) {
+                if (offset + 16 > end) {
+                    return null;
+                }
+                size = (readUInt32(bytes, offset + 8) << 32) | readUInt32(bytes, offset + 12);
+                headerSize = 16;
+            } else if (size == 0) {
+                size = end - offset;
+            }
+            if (size < headerSize || offset + size > end) {
+                return null;
+            }
+            if (startsWith(bytes, offset + 4, type)) {
+                return new int[]{offset + headerSize, (int) (offset + size)};
+            }
+            offset += (int) size;
+        }
+        return null;
+    }
+
+    private static long readUInt32(@NonNull final byte[] bytes, final int offset) {
+        return ((bytes[offset] & 0xFFL) << 24) | ((bytes[offset + 1] & 0xFFL) << 16) | ((bytes[offset + 2] & 0xFFL) << 8) | (bytes[offset + 3] & 0xFFL);
+    }
+
+    private static boolean startsWith(@NonNull final byte[] bytes, final int offset, @NonNull final String ascii) {
+        if (bytes.length < offset + ascii.length()) {
+            return false;
+        }
+        for (int i = 0; i < ascii.length(); i++) {
+            if (bytes[offset + i] != (byte) ascii.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The duration of an Ogg Opus file: the granule position of its last page, less the pre-skip in its OpusHead,
+     * at Opus's 48 kHz. Returns -1 if it cannot be read.
+     */
+    private static long oggOpusDurationMs(@NonNull final byte[] bytes) {
+        final int preSkip = (bytes[38] & 0xFF) | ((bytes[39] & 0xFF) << 8);
+        for (int i = bytes.length - 27; i >= 0; i--) {
+            if (startsWith(bytes, i, "OggS")) {
+                long granulePosition = 0;
+                for (int b = 7; b >= 0; b--) {
+                    granulePosition = (granulePosition << 8) | (bytes[i + 6 + b] & 0xFF);
+                }
+                if (granulePosition <= preSkip) {
+                    return -1;
+                }
+                return (granulePosition - preSkip) * 1000 / OPUS_SAMPLE_RATE;
+            }
+        }
+        return -1;
+    }
+
+    private static long mediaDurationMs(@NonNull Context context, @NonNull final String identifier, @NonNull final String soundAlias) {
+        final MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, StickerPackLoader.getStickerAssetUri(context, identifier, soundAlias));
+            final String duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            return duration == null ? -1 : Long.parseLong(duration);
+        } catch (RuntimeException e) {
+            Log.e("StickerPackValidator", "cannot read sound duration, sound file: " + soundAlias, e);
+            return -1;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+                // release() declares IOException on newer SDKs; there is nothing left to clean up.
+            }
+        }
     }
 
     private static void validateStickerFile(@NonNull Context context, @NonNull String identifier, @NonNull final String fileName) throws InvalidPackException {
