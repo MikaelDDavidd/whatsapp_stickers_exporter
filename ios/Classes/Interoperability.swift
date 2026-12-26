@@ -13,6 +13,8 @@ struct Interoperability {
 	private static let PasteboardExpirationSeconds: TimeInterval = 60
 	private static let PasteboardStickerPackDataType: String = "net.whatsapp.third-party.sticker-pack"
 	private static let WhatsAppURL: URL = URL(string: "whatsapp://stickerPack")!
+	// WhatsApp Business rejects sounds, so packs with sound ask for the regular app first.
+	private static let ConsumerWhatsAppURL: URL = URL(string: "whatsapp-consumer://stickerPack")!
 	
 	static var iOSAppStoreLink: String?
 	static var AndroidStoreLink: String?
@@ -39,9 +41,18 @@ struct Interoperability {
 		pasteboard.setItems([[PasteboardStickerPackDataType: dataToSend]], options: [UIPasteboard.OptionsKey.localOnly: true, UIPasteboard.OptionsKey.expirationDate: NSDate(timeIntervalSinceNow: PasteboardExpirationSeconds)])
 		
 		
+		let hasSound = (json["stickers"] as? [[String: Any]])?.contains { $0["sound_data"] != nil } ?? false
+
 		DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-			if canSend() {
+			guard canSend() else { return }
+			guard hasSound else {
 				UIApplication.shared.open(WhatsAppURL)
+				return
+			}
+			UIApplication.shared.open(ConsumerWhatsAppURL, options: [:]) { opened in
+				if !opened {
+					UIApplication.shared.open(WhatsAppURL)
+				}
 			}
 		}
 		return true
